@@ -105,5 +105,86 @@ namespace SMBLibrary.Client
             }
             return result;
         }
+
+        /// <summary>
+        /// Queries [MS-SRVS] NetrShareGetInfo level 2 (SHARE_INFO_2) for <paramref name="shareName"/>.
+        /// <see cref="ShareInfo2Entry.MaxUses"/> is the server-configured maximum number of concurrent
+        /// connections to the share (<see cref="ShareInfo2Entry.UnlimitedConnections"/> = no limit),
+        /// <see cref="ShareInfo2Entry.CurrentUses"/> the number currently in use (all clients).
+        /// Windows only returns level 2 to administrators / server operators; other users get
+        /// STATUS_ACCESS_DENIED.
+        /// </summary>
+        public static ShareInfo2Entry GetShareInfo2(INTFileStore namedPipeShare, string serverName, string shareName, out NTStatus status)
+        {
+            object pipeHandle;
+            int maxTransmitFragmentSize;
+            status = NamedPipeHelper.BindPipe(namedPipeShare, ServerService.ServicePipeName, ServerService.ServiceInterfaceGuid, ServerService.ServiceVersion, out pipeHandle, out maxTransmitFragmentSize);
+            if (status != NTStatus.STATUS_SUCCESS)
+            {
+                return null;
+            }
+
+            try
+            {
+                NetrShareGetInfoRequest getInfoRequest = new NetrShareGetInfoRequest();
+                getInfoRequest.ServerName = @"\\" + serverName;
+                getInfoRequest.NetName = shareName;
+                getInfoRequest.Level = 2;
+                RequestPDU requestPDU = new RequestPDU();
+                requestPDU.Flags = PacketFlags.FirstFragment | PacketFlags.LastFragment;
+                requestPDU.DataRepresentation.CharacterFormat = CharacterFormat.ASCII;
+                requestPDU.DataRepresentation.ByteOrder = ByteOrder.LittleEndian;
+                requestPDU.DataRepresentation.FloatingPointRepresentation = FloatingPointRepresentation.IEEE;
+                requestPDU.OpNum = (ushort)ServerServiceOpName.NetrShareGetInfo;
+                requestPDU.Data = getInfoRequest.GetBytes();
+                requestPDU.AllocationHint = (uint)requestPDU.Data.Length;
+                byte[] input = requestPDU.GetBytes();
+                byte[] output;
+                status = namedPipeShare.DeviceIOControl(pipeHandle, (uint)IoControlCode.FSCTL_PIPE_TRANSCEIVE, input, out output, maxTransmitFragmentSize);
+                if (status != NTStatus.STATUS_SUCCESS && status != NTStatus.STATUS_BUFFER_OVERFLOW)
+                {
+                    return null;
+                }
+
+                ResponsePDU responsePDU = RPCPDU.GetPDU(output, 0) as ResponsePDU;
+                if (responsePDU == null)
+                {
+                    status = NTStatus.STATUS_NOT_SUPPORTED;
+                    return null;
+                }
+
+                byte[] responseData = responsePDU.Data;
+                while ((responsePDU.Flags & PacketFlags.LastFragment) == 0)
+                {
+                    status = namedPipeShare.ReadFile(out output, pipeHandle, 0, maxTransmitFragmentSize);
+                    if (status != NTStatus.STATUS_SUCCESS)
+                    {
+                        return null;
+                    }
+                    responsePDU = RPCPDU.GetPDU(output, 0) as ResponsePDU;
+                    if (responsePDU == null)
+                    {
+                        status = NTStatus.STATUS_NOT_SUPPORTED;
+                        return null;
+                    }
+                    responseData = ByteUtils.Concatenate(responseData, responsePDU.Data);
+                }
+
+                NetrShareGetInfoResponse getInfoResponse = new NetrShareGetInfoResponse(responseData);
+                ShareInfo2Entry info2 = getInfoResponse.InfoStruct.Info as ShareInfo2Entry;
+                if (getInfoResponse.Result != Win32Error.ERROR_SUCCESS || info2 == null)
+                {
+                    status = getInfoResponse.Result == Win32Error.ERROR_ACCESS_DENIED ? NTStatus.STATUS_ACCESS_DENIED : NTStatus.STATUS_NOT_SUPPORTED;
+                    return null;
+                }
+
+                status = NTStatus.STATUS_SUCCESS;
+                return info2;
+            }
+            finally
+            {
+                namedPipeShare.CloseFile(pipeHandle);
+            }
+        }
     }
 }

@@ -40,17 +40,26 @@ namespace SMBLibrary.Services
         {
             parser.BeginStructure(); // SHARE_INFO Union
             Level = parser.ReadUInt32();
+            // [MS-SRVS] 2.2.3.6 SHARE_INFO: the union is switched on the info level (0, 1, 2, ...).
+            // 100/101 are kept for compatibility with earlier (incorrect) usage.
             switch (Level)
             {
+                case 0:
                 case 100:
                     ShareInfo0Entry info0 = null;
                     parser.ReadEmbeddedStructureFullPointer<ShareInfo0Entry>(ref info0);
                     Info = info0;
                     break;
+                case 1:
                 case 101:
                     ShareInfo1Entry info1 = null;
                     parser.ReadEmbeddedStructureFullPointer<ShareInfo1Entry>(ref info1);
                     Info = info1;
+                    break;
+                case 2:
+                    ShareInfo2Entry info2 = null;
+                    parser.ReadEmbeddedStructureFullPointer<ShareInfo2Entry>(ref info2);
+                    Info = info2;
                     break;
                 default:
                     throw new InvalidLevelException(Level);

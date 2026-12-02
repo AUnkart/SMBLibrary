@@ -21,6 +21,10 @@ namespace SMBLibrary.Services
         public string NetName; // Share name
         public uint Level;
 
+        public NetrShareGetInfoRequest()
+        {
+        }
+
         public NetrShareGetInfoRequest(byte[] buffer)
         {
             NDRParser parser = new NDRParser(buffer);
